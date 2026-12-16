@@ -1,20 +1,36 @@
 name: Notify FT test repository
 on:
-  push:
+  pull_request:
+    types: [closed]
     branches: [ft-sync-lab]
     paths:
       - 'torchft/**/*_test.py'
       - 'torchft/**/test_*.py'
       - 'torchft/**/conftest.py'
-permissions: {}
+permissions:
+  contents: read
+  pull-requests: read
 jobs:
   notify:
-    if: github.repository == 'hshgogogo/torchft' && github.actor == 'hshgogogo'
+    if: github.repository == 'hshgogogo/torchft' && github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'ft-sync-lab'
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    env:
+      REVISION: ${{ github.event.pull_request.merge_commit_sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
-      - name: Record upstream revision
-        run: echo "Source $GITHUB_REPOSITORY at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify merged revision on the lab branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ && "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" |
+            jq -e --arg rev "$REVISION" '.merged and .merged_at != null and .base.ref == "ft-sync-lab" and .merge_commit_sha == $rev'
+          gh api "repos/$GITHUB_REPOSITORY/compare/$REVISION...ft-sync-lab" |
+            jq -e '.status == "identical" or .status == "ahead"'
+          echo "Merged $GITHUB_REPOSITORY PR $PR_NUMBER at $REVISION" >> "$GITHUB_STEP_SUMMARY"
       - name: Dispatch isolated GitCode workflow
         env:
           DISPATCH_TOKEN: ${{ secrets.FT_LAB_DISPATCH }}
@@ -25,7 +41,7 @@ jobs:
             echo "::error::Missing FT_LAB_DISPATCH in the GitHub fork"
             exit 1
           fi
-          jq -n --arg sha "$GITHUB_SHA" '{ref:"ft-sync-lab",inputs:{revision:$sha}}' > "$RUNNER_TEMP/request.json"
+          jq -n --arg sha "$REVISION" --arg number "$PR_NUMBER" '{ref:"ft-sync-lab",inputs:{revision:$sha,pr:$number}}' > "$RUNNER_TEMP/request.json"
           curl -fsS --max-time 60 -X POST -H "Authorization: Bearer $DISPATCH_TOKEN" \
             -H 'Content-Type: application/json' --data-binary "@$RUNNER_TEMP/request.json" \
             'https://api.gitcode.com/api/v8/repos/ComputingActionTest/torchft-ascend/actions/workflows/ft-sync-lab.yml/dispatches' |
