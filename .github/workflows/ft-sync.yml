@@ -1,0 +1,32 @@
+name: Notify FT test repository
+on:
+  push:
+    branches: [ft-sync-lab]
+    paths:
+      - 'torchft/**/*_test.py'
+      - 'torchft/**/test_*.py'
+      - 'torchft/**/conftest.py'
+permissions: {}
+jobs:
+  notify:
+    if: github.repository == 'hshgogogo/torchft' && github.actor == 'hshgogogo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Record upstream revision
+        run: echo "Source $GITHUB_REPOSITORY at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Dispatch isolated GitCode workflow
+        env:
+          DISPATCH_TOKEN: ${{ secrets.FT_LAB_DISPATCH }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$DISPATCH_TOKEN" ]]; then
+            echo "::error::Missing FT_LAB_DISPATCH in the GitHub fork"
+            exit 1
+          fi
+          jq -n --arg sha "$GITHUB_SHA" '{ref:"ft-sync-lab",inputs:{revision:$sha}}' > "$RUNNER_TEMP/request.json"
+          curl -fsS --max-time 60 -X POST -H "Authorization: Bearer $DISPATCH_TOKEN" \
+            -H 'Content-Type: application/json' --data-binary "@$RUNNER_TEMP/request.json" \
+            'https://api.gitcode.com/api/v8/repos/ComputingActionTest/torchft-ascend/actions/workflows/ft-sync-lab.yml/dispatches' |
+            jq -er '.workflow_run_id | select(length > 0)' >> "$GITHUB_STEP_SUMMARY"
